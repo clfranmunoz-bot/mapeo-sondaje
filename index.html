@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapeo de sondaje</title>
+<meta name="theme-color" content="#833D0A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mapeo">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icono-192.png">
+<style>
+  /* Paleta y medidas de GeoAtacama (geoatacama-agent/src/app/tema.ts y estilos.ts). Public Sans no se carga: sin fuentes externas. */
+  :root { --bg: #f5f2ee; --surf: #fff; --soft: #f6f2ec; --ink: #241a12; --ink2: #5c4c3d; --ink3: #756453; --borde: #a3927f;
+    --acc: #833D0A; --accs: #f7e3d8; --err: #a5240a; --accion: linear-gradient(100deg, #6b3208, #a5551a);
+    --sombra: 0 3px 14px rgba(56, 32, 12, .1); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0 auto; padding: 12px 14px calc(env(safe-area-inset-bottom) + 16px); max-width: 480px;
+    background: var(--bg); color: var(--ink); font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  h1 { font-size: 22px; font-weight: 800; margin: 4px 2px 12px; letter-spacing: -.01em; }
+  .card { background: var(--surf); border-radius: 18px; padding: 4px 16px 16px; margin-bottom: 10px; box-shadow: var(--sombra); }
+  label { display: block; margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--ink2); }
+  /* 16 px mínimo en los campos: bajo eso iOS hace zoom al tocarlos. Borde marcado para leerlo a pleno sol. */
+  select, input[type=text], textarea { width: 100%; min-height: 50px; margin-top: 4px; padding: 12px 14px; font-family: inherit; font-size: 16px;
+    color: var(--ink); background: var(--surf); border: 1.5px solid var(--borde); border-radius: 13px; -webkit-appearance: none; appearance: none; }
+  select { padding-right: 40px; font-weight: 600;
+    background: linear-gradient(45deg, transparent 50%, var(--ink3) 50%) right 22px center / 7px 7px no-repeat,
+      linear-gradient(-45deg, transparent 50%, var(--ink3) 50%) right 15px center / 7px 7px no-repeat, var(--surf); }
+  textarea { resize: vertical; }
+  :focus { outline: none; }
+  select:focus, input[type=text]:focus, textarea:focus { border-color: var(--acc); box-shadow: 0 0 0 3px var(--accs); }
+  .vets, .mena { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+  .mena { grid-template-columns: repeat(5, 1fr); margin-top: 6px; }
+  .vets label, .mena label { margin: 0; min-height: 64px; padding: 8px 0; text-align: center; font-size: 17px; font-weight: 700; color: var(--ink);
+    background: var(--soft); border: 1.5px solid var(--borde); border-radius: 13px; cursor: pointer; }
+  .vets label:has(input:checked), .mena label:has(input:checked) { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .vets label:has(input:focus-visible), .mena label:has(input:focus-visible), button:focus-visible { outline: 3px solid var(--acc); outline-offset: 2px; }
+  .vets input, .mena input { display: block; margin: 6px auto 0; width: 24px; height: 24px; accent-color: #fff; }
+  /* Acción principal: 60 px, el alto que se acierta con guante. */
+  button { width: 100%; min-height: 60px; margin-top: 8px; padding: 13px 18px; font-family: inherit; font-size: 16px; font-weight: 700;
+    color: #fff; background: var(--accion); border: 0; border-radius: 100px; box-shadow: 0 6px 18px rgba(107, 50, 8, .3); }
+  button:active { background: linear-gradient(100deg, #4d2405, #7d3f13); }
+  button:disabled { opacity: .5; box-shadow: none; }
+  /* Estado de sincronización: siempre a la vista, arriba, sin robar espacio. */
+  .estado { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin: -6px 0 8px; padding: 6px 2px;
+    font-size: 14px; color: var(--ink2); background: var(--bg); }
+  .estado #err { color: var(--err); font-weight: 600; }
+  button.chico { width: auto; min-height: 44px; margin: 0 0 0 auto; padding: 8px 14px; font-size: 14px; flex: none;
+    color: var(--acc); background: var(--accs); box-shadow: none; }
+</style>
+</head>
+<body>
+<h1>Mapeo de sondaje</h1>
+<div class="estado"><div><span id="est">…</span> <span id="err"></span></div><button class="chico" onclick="sync()">Sincronizar</button></div>
+<div class="card" id="cajaClave" hidden>
+<label>Falta la clave de acceso: ábrela desde el enlace con la clave o pégala aquí. <input type="text" id="clave" autocomplete="off" autocapitalize="off"></label>
+<button onclick="ponerClave()">Guardar clave</button>
+</div>
+<div class="card">
+<label>Tramo <select id="t" onchange="cargar()"></select></label>
+</div>
+<div class="card">
+<label>Litología <input type="text" id="lit" list="lits" autocapitalize="characters"></label><datalist id="lits"></datalist>
+<label>Alteración <input type="text" id="alt" list="alts" autocapitalize="characters"></label><datalist id="alts"></datalist>
+<div class="vets">
+  <label>B <input type="checkbox"></label><label>A <input type="checkbox"></label>
+  <label>D <input type="checkbox"></label><label>T4 <input type="checkbox"></label>
+</div>
+<label id="lmena">Minerales de mena</label>
+<div class="mena" role="group" aria-labelledby="lmena">
+  <label>Cpy <input type="checkbox"></label><label>Cv <input type="checkbox"></label><label>Cs <input type="checkbox"></label>
+  <label>Bo <input type="checkbox"></label><label>Otro <input type="checkbox" onchange="$('otro').hidden = !this.checked"></label>
+</div>
+<input type="text" id="otro" aria-label="Otro mineral de mena" placeholder="Ej.: Mo, Py" autocapitalize="off" autocorrect="off" hidden>
+</div>
+<div class="card">
+<label>Obs <textarea id="obs" rows="3"></textarea></label>
+<label>Dudas <textarea id="duda" rows="2"></textarea></label>
+</div>
+<button id="b" onclick="guardar()" disabled>Sin datos: sincroniza con señal</button>
+<script>
+  // URL del API (Apps Script desplegado como app web).
+  var API = 'https://script.google.com/macros/s/AKfycby_4K94YNqNpPgtApDBuLQeQXLNKY8oZZVqz0dxDO0i4DUGr--JEHVQi_dT15pE_zb-/exec';
+
+  // --- cola: lógica sin DOM; prueba.js extrae este bloque y lo ejecuta en node ---
+  // localStorage: 'filas' [[A..J]], 'pendientes' {tramo: {tramo, v, duda, mena}}, 'ultima' (ms), 'clave'.
+  function leer(k, def) { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; } }
+  function escribir(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
+
+  // Guarda en el teléfono: pendiente (el último por tramo) y copia local de la fila.
+  function guardarLocal(tramo, v, duda, mena) {
+    var P = leer('pendientes', {});
+    P[tramo] = { tramo: tramo, v: v, duda: duda, mena: mena };
+    escribir('pendientes', P);
+    escribir('filas', leer('filas', []).map(function (r) { return r[0] == tramo ? [tramo].concat(v, [mena, duda]) : r; }));
+  }
+
+  // Minerales de mena (columna I). marcas: [Cpy, Cv, Cs, Bo, Otro]; el texto de «Otro» solo cuenta si está marcado.
+  var MENA = ['Cpy', 'Cv', 'Cs', 'Bo'];
+  function armarMena(marcas, otro) {
+    var s = MENA.filter(function (m, k) { return marcas[k]; });
+    if (marcas[4] && otro) s.push(otro);
+    return s.join(', ') || 'N/A';
+  }
+  function leerMena(texto) {
+    var partes = texto && texto != 'N/A' ? texto.split(',').map(function (x) { return x.trim(); }).filter(Boolean) : [];
+    var otro = partes.filter(function (x) { return MENA.indexOf(x) < 0; }).join(', ');
+    return { marcas: MENA.map(function (m) { return partes.indexOf(m) >= 0; }).concat([!!otro]), otro: otro };
+  }
+
+  // Sube los pendientes y descarga las filas. Si algo falla, rechaza sin tocar la cola.
+  function sincronizar() {
+    var enviados = leer('pendientes', {}), clave = localStorage.getItem('clave');
+    if (!clave) return Promise.reject(new Error('Falta la clave'));
+    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ clave: clave, pendientes: Object.values(enviados) }), signal: AbortSignal.timeout(30000) })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (res) {
+        if (res.error) throw new Error(res.error);
+        if (!Array.isArray(res.guardados) || !Array.isArray(res.filas)) throw new Error('Respuesta inválida');
+        // Se relee: pudo guardarse algo mientras viajaba la petición.
+        var P = leer('pendientes', {});
+        res.guardados.forEach(function (t) {
+          // Solo se borra lo confirmado y si no se volvió a editar mientras tanto.
+          if (P[t] && JSON.stringify(P[t]) == JSON.stringify(enviados[t])) delete P[t];
+        });
+        escribir('pendientes', P);
+        // Los tramos con pendiente conservan la versión local (los guardados antes de existir «mena» no la traen).
+        escribir('filas', res.filas.map(function (r) { var p = P[r[0]]; return p ? [r[0]].concat(p.v, [p.mena != null ? p.mena : r[8], p.duda]) : r; }));
+        escribir('ultima', Date.now());
+        return res;
+      });
+  }
+  // --- fin cola ---
+
+  var D = [], $ = function (id) { return document.getElementById(id); };
+  var vets = document.querySelectorAll('.vets input'), mena = document.querySelectorAll('.mena input'), enCurso = false, otraVez = false;
+
+  function etiqueta(r) { return r[0] + (r[1] ? ' ✓' : '') + (leer('pendientes', {})[r[0]] ? ' · por subir' : ''); }
+
+  function opciones(id, col) {
+    var vistos = {};
+    $(id).innerHTML = '';
+    D.forEach(function (r) {
+      if (r[col] && !vistos[r[col]]) { vistos[r[col]] = 1; $(id).appendChild(new Option(r[col])); }
+    });
+  }
+
+  function cargar() {
+    var i = $('t').selectedIndex;
+    // Tramo vacío: se propone lo del tramo anterior (suele repetirse); se edita antes de guardar.
+    var r = D[i][1] || !i ? D[i] : D[i - 1];
+    $('lit').value = r[1]; $('alt').value = r[2]; $('obs').value = r[7];
+    $('duda').value = D[i][9] || ''; // la duda es propia del tramo: no se copia del anterior
+    vets.forEach(function (c, k) { c.checked = r[3 + k] == '✓'; });
+    var m = leerMena(r[8]);
+    mena.forEach(function (c, k) { c.checked = m.marcas[k]; });
+    $('otro').value = m.otro; $('otro').hidden = !m.marcas[4];
+  }
+
+  // Redibuja la lista desde la copia local sin tocar lo que se está escribiendo en el formulario.
+  function mostrar() {
+    var habia = D.length, sel = habia && D[$('t').selectedIndex][0];
+    D = leer('filas', []);
+    $('t').innerHTML = '';
+    D.forEach(function (r) { $('t').appendChild(new Option(etiqueta(r))); });
+    opciones('lits', 1); opciones('alts', 2);
+    if (!D.length) return estado();
+    var i = D.findIndex(function (r) { return r[0] == sel; });
+    if (i < 0) { i = D.findIndex(function (r) { return !r[1]; }); if (i < 0) i = D.length - 1; }
+    $('t').selectedIndex = i;
+    if (!habia) cargar();
+    $('b').disabled = false; $('b').textContent = 'Guardar y siguiente';
+    estado();
+  }
+
+  function estado() {
+    var n = Object.keys(leer('pendientes', {})).length, u = leer('ultima', 0);
+    $('est').textContent = (!navigator.onLine ? 'Sin conexión' : enCurso ? 'Sincronizando…' :
+      n ? n + (n == 1 ? ' tramo por subir' : ' tramos por subir') : u ? 'Todo subido' : 'Nunca sincronizado') +
+      (u ? ' · última ' + new Date(u).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '');
+    $('cajaClave').hidden = !!localStorage.getItem('clave');
+  }
+
+  function sync() {
+    if (enCurso) return otraVez = true;
+    if (!navigator.onLine) return estado();
+    if (!localStorage.getItem('clave')) { $('err').textContent = 'Falta la clave'; return estado(); }
+    enCurso = true; estado();
+    sincronizar().then(function (res) {
+      $('err').textContent = res.errores && res.errores.length ?
+        'No se subió: ' + res.errores.map(function (x) { return x.tramo + ' (' + x.error + ')'; }).join(', ') : '';
+    }, function (e) {
+      $('err').textContent = e.name == 'TimeoutError' || e.name == 'TypeError' ? 'Sin respuesta del servidor' : e.message;
+    }).then(function () {
+      enCurso = false; mostrar();
+      if (otraVez) { otraVez = false; sync(); }
+    });
+  }
+
+  function guardar() {
+    var i = $('t').selectedIndex;
+    var v = [$('lit').value.trim(), $('alt').value.trim()];
+    vets.forEach(function (c) { v.push(c.checked ? '✓' : '✗'); });
+    v.push($('obs').value.trim());
+    var duda = $('duda').value.trim();
+    if (!v[0]) return alert('Falta la litología');
+    var mn = armarMena([].map.call(mena, function (c) { return c.checked; }), $('otro').value.trim());
+    try { guardarLocal(D[i][0], v, duda, mn); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
+    $('t').selectedIndex = Math.min(i + 1, D.length - 1);
+    mostrar(); cargar(); // mostrar() conserva el tramo elegido
+    sync();
+  }
+
+  function ponerClave() {
+    var c = $('clave').value.trim();
+    if (!c) return;
+    localStorage.setItem('clave', c); $('clave').value = ''; $('err').textContent = '';
+    sync();
+  }
+
+  // La clave llega una vez en el enlace (#clave=...): se guarda y se borra de la barra de direcciones.
+  var m = location.hash.match(/clave=([^&]+)/);
+  if (m) { localStorage.setItem('clave', decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname + location.search); }
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+  addEventListener('online', sync);
+  addEventListener('offline', estado);
+  mostrar();
+  sync();
+</script>
+</body>
+</html>
