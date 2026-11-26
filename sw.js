@@ -1,10 +1,11 @@
 // Service worker: guarda la app en el teléfono para abrirla sin señal.
+// Se piden con cache «reload» para no guardar una copia vieja de la caché HTTP del navegador.
 // Para publicar cambios de index.html, subir la versión: el SW nuevo reemplaza la caché vieja.
-var CACHE = 'mapeo-v3';
+var CACHE = 'mapeo-v4';
 var SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icono.svg', 'icono-192.png', 'icono-512.png'];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: "reload" }); })); }).then(function () { return self.skipWaiting(); }));
 });
 
 self.addEventListener('activate', function (e) {
