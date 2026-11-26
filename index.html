@@ -301,8 +301,8 @@
     tocado = false; pintar();
   }
 
-  // Tramo nuevo: Desde = Hasta del último; se proponen sus datos (suelen repetirse), sin la duda, que es propia de cada tramo.
-  function nuevo() { editando = null; var u = ultimo(D) || []; cargar(u, [(partirNombre(u[0]) || [])[1]], ''); }
+  // Tramo nuevo: Desde = Hasta del último; el resto parte en blanco para que el usuario marque todo.
+  function nuevo() { editando = null; var u = ultimo(D) || []; cargar([], [(partirNombre(u[0]) || [])[1]], ''); }
   function editar(i) { editando = D[i][0]; cargar(D[i], partirNombre(editando) || [], D[i][9]); document.querySelector('details').open = false; scrollTo(0, 0); }
 
   // Rótulo del modo y lista de tramos hechos (del más reciente al más antiguo).
