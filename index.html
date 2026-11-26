@@ -68,7 +68,8 @@
 <label>Alteración <select id="alt" onchange="otra('alt')"><option value="">—</option><option>KBT/QS</option><option>KBT/CS</option>
   <option>KBT/SILL</option><option value="*">Otra…</option></select></label>
 <input type="text" id="altO" aria-label="Otra alteración" autocapitalize="characters" hidden>
-<div class="vets">
+<label id="lvets">Vetillas</label>
+<div class="vets" role="group" aria-labelledby="lvets" style="margin-top: 6px">
   <label>B <input type="checkbox"></label><label>A <input type="checkbox"></label>
   <label>D <input type="checkbox"></label><label>T4 <input type="checkbox"></label>
 </div>
