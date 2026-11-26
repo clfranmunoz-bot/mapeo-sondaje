@@ -48,6 +48,11 @@
   .estado #err { color: var(--err); font-weight: 600; }
   button.chico { width: auto; min-height: 44px; margin: 0 0 0 auto; padding: 8px 14px; font-size: 14px; flex: none;
     color: var(--acc); background: var(--accs); box-shadow: none; }
+  /* Agregar / eliminar: chicos y lejos del botón principal; eliminar solo con contorno rojo para no confundirlo. */
+  .tramos { display: flex; gap: 10px; margin-top: 12px; }
+  .tramos button.chico { flex: 1; margin: 0; }
+  button.borrar { color: var(--err); background: transparent; border: 1.5px solid var(--err); }
+  button.borrar:active { background: transparent; }
 </style>
 </head>
 <body>
@@ -59,6 +64,8 @@
 </div>
 <div class="card">
 <label>Tramo <select id="t" onchange="cargar()"></select></label>
+<label>Desde-hasta <input type="text" id="nombre" maxlength="100" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+<div class="tramos"><button class="chico" onclick="agregar()">Agregar tramo</button><button class="chico borrar" onclick="eliminar()">Eliminar tramo</button></div>
 </div>
 <div class="card">
 <!-- «Otra…» (value="*") muestra el campo manual de debajo. -->
@@ -90,16 +97,97 @@
   var API = 'https://script.google.com/macros/s/AKfycby_4K94YNqNpPgtApDBuLQeQXLNKY8oZZVqz0dxDO0i4DUGr--JEHVQi_dT15pE_zb-/exec';
 
   // --- cola: lógica sin DOM; prueba.js extrae este bloque y lo ejecuta en node ---
-  // localStorage: 'filas' [[A..J]], 'pendientes' {tramo: {tramo, v, duda, mena}}, 'ultima' (ms), 'clave'.
+  // localStorage: 'filas' [[A..J]], 'pendientes' [operación], 'ultima' (ms), 'clave'.
+  // 'pendientes' es un registro en el orden en que el usuario hizo las cosas; el servidor lo aplica en ese orden:
+  //   editar {id, tramo, v, duda, mena, nuevo?} · crear {id, tramo, crear: true, despues} · eliminar {id, tramo, borrar: true}
+  // «tramo» es el nombre que tendrá la fila en el servidor al llegar a esa operación; «nuevo», el nombre nuevo si se renombró.
+  // Las filas locales = filas del servidor + el registro aplicado encima (aplicar() imita a doPost).
   function leer(k, def) { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; } }
   function escribir(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
+  function nuevoId() { return Date.now() + Math.random(); }
+  var enVuelo = []; // ids que viajan en la subida en curso
 
-  // Guarda en el teléfono: pendiente (el último por tramo) y copia local de la fila.
-  function guardarLocal(tramo, v, duda, mena) {
-    var P = leer('pendientes', {});
-    P[tramo] = { tramo: tramo, v: v, duda: duda, mena: mena };
+  // Lee la cola; la versión anterior la guardaba como {tramo: pendiente}: se migra una vez.
+  function cola() {
+    var P = leer('pendientes', []);
+    if (Array.isArray(P)) return P;
+    P = Object.values(P).map(function (p) { p.id = nuevoId(); return p; });
     escribir('pendientes', P);
-    escribir('filas', leer('filas', []).map(function (r) { return r[0] == tramo ? [tramo].concat(v, [mena, duda]) : r; }));
+    return P;
+  }
+
+  // Índices (del más nuevo al más viejo) de las operaciones de la fila que hoy se llama «n».
+  function linaje(P, n) {
+    var L = [];
+    for (var k = P.length - 1; k >= 0; k--) {
+      var e = P[k];
+      if (e.crear || e.borrar) { if (e.tramo == n) { if (e.crear) L.push(k); break; } continue; }
+      if ((e.nuevo || e.tramo) == n) { L.push(k); n = e.tramo; } else if (e.tramo == n) break; // otra fila que se llamaba así
+    }
+    return L;
+  }
+
+  // Aplica una operación a filas (copia nueva), igual que el servidor.
+  function aplicar(F, p) {
+    var i = F.findIndex(function (r) { return r[0] == p.tramo; });
+    if (p.crear) {
+      if (i >= 0) return F; // ya existe: no se duplica
+      var j = F.findIndex(function (r) { return r[0] == p.despues; });
+      if (j < 0) for (j = F.length - 1; j >= 0 && !String(F[j][0]).trim(); j--); // sin referencia: tras la última con tramo
+      return F.slice(0, j + 1).concat([[p.tramo, '', '', '', '', '', '', '', '', '']], F.slice(j + 1));
+    }
+    if (p.borrar) return F.filter(function (r, k) { return k != i; });
+    if (i < 0 && p.nuevo) i = F.findIndex(function (r) { return r[0] == p.nuevo; }); // ya renombrado
+    if (i < 0) return F;
+    if (p.nuevo && F.some(function (r, k) { return k != i && String(r[0]).trim() == p.nuevo; })) return F; // repetido
+    return F.map(function (r, k) { return k == i ? [p.nuevo || r[0]].concat(p.v, [p.mena != null ? p.mena : r[8], p.duda]) : r; });
+  }
+
+  function anotar(P, op) {
+    escribir('pendientes', P);
+    escribir('filas', aplicar(leer('filas', []), op));
+  }
+
+  // Error del nombre nuevo de la fila i (-1 para un tramo nuevo), o '' si sirve. Texto libre: no vacío, sin repetir, hasta 100.
+  function nombreInvalido(nombre, filas, i) {
+    nombre = nombre.trim();
+    if (!nombre) return 'Falta el desde-hasta';
+    if (nombre.length > 100) return 'Desde-hasta muy largo (máximo 100)';
+    if (filas.some(function (r, k) { return k != i && String(r[0]).trim() == nombre; })) return 'Ya existe el tramo ' + nombre;
+    return '';
+  }
+
+  // Guarda en el teléfono los datos de la fila que hoy se llama «tramo»; «nombre» = nombre nuevo (si no viene, no cambia).
+  // Se reutiliza la última operación de esa fila: para datos siempre; para renombrar solo si es la última de la cola
+  // (si no, otra operación posterior podría depender del nombre de entonces).
+  function guardarLocal(tramo, v, duda, mena, nombre) {
+    var P = cola(), L = linaje(P, tramo), t = L.length && P[L[0]];
+    nombre = nombre || tramo;
+    var op = { tramo: tramo, v: v, duda: duda, mena: mena };
+    if (nombre != tramo) op.nuevo = nombre;
+    if (t && !t.crear && (nombre == tramo || L[0] == P.length - 1)) {
+      t.v = v; t.duda = duda; t.mena = mena;
+      if (nombre != tramo) { delete t.nuevo; if (nombre != t.tramo) t.nuevo = nombre; }
+    } else P.push(Object.assign({ id: nuevoId() }, op));
+    anotar(P, op);
+  }
+
+  function crearLocal(nombre, despues) {
+    var op = { id: nuevoId(), tramo: nombre, crear: true, despues: despues };
+    var P = cola(); P.push(op);
+    anotar(P, op);
+  }
+
+  // Un tramo creado aquí y aún no subido se cancela sin enviar nada, salvo que viaje ya o que otro tramo nuevo
+  // se haya creado «después» de él: entonces se encola su eliminación.
+  function eliminarLocal(nombre) {
+    var P = cola(), L = linaje(P, nombre), op = { id: nuevoId(), tramo: nombre, borrar: true }, o = L[L.length - 1];
+    var nombres = L.map(function (k) { return P[k].tramo; }).concat(nombre);
+    var cancelar = L.length && P[o].crear &&
+      !L.some(function (k) { return enVuelo.indexOf(P[k].id) >= 0; }) &&
+      !P.some(function (e, k) { return k > o && e.crear && L.indexOf(k) < 0 && nombres.indexOf(e.despues) >= 0; });
+    if (cancelar) P = P.filter(function (e, k) { return L.indexOf(k) < 0; }); else P.push(op);
+    anotar(P, op);
   }
 
   // Minerales de mena (columna I). marcas: [Cpy, Cv, Cs, Bo, Otro]; el texto de «Otro» solo cuenta si está marcado.
@@ -115,35 +203,42 @@
     return { marcas: MENA.map(function (m) { return partes.indexOf(m) >= 0; }).concat([!!otro]), otro: otro };
   }
 
-  // Sube los pendientes y descarga las filas. Si algo falla, rechaza sin tocar la cola.
+  // Sube la cola y descarga las filas. Si algo falla, rechaza sin tocar la cola.
   function sincronizar() {
-    var enviados = leer('pendientes', {}), clave = localStorage.getItem('clave');
+    var enviados = cola(), clave = localStorage.getItem('clave');
     if (!clave) return Promise.reject(new Error('Falta la clave'));
+    enVuelo = enviados.map(function (e) { return e.id; });
     return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ clave: clave, pendientes: Object.values(enviados) }), signal: AbortSignal.timeout(30000) })
+      body: JSON.stringify({ clave: clave, pendientes: enviados }), signal: AbortSignal.timeout(30000) })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (res) {
         if (res.error) throw new Error(res.error);
         if (!Array.isArray(res.guardados) || !Array.isArray(res.filas)) throw new Error('Respuesta inválida');
         // Se relee: pudo guardarse algo mientras viajaba la petición.
-        var P = leer('pendientes', {});
-        res.guardados.forEach(function (t) {
+        var P = cola();
+        res.guardados.forEach(function (id) {
+          var s = enviados.find(function (e) { return e.id === id; }), k = P.findIndex(function (e) { return e.id === id; }), c = P[k];
+          if (!s || !c) return;
           // Solo se borra lo confirmado y si no se volvió a editar mientras tanto.
-          if (P[t] && JSON.stringify(P[t]) == JSON.stringify(enviados[t])) delete P[t];
+          if (JSON.stringify(c) == JSON.stringify(s)) return P.splice(k, 1);
+          // Se editó mientras viajaba: lo enviado ya se aplicó, así que la fila ya se llama como quedó entonces.
+          var nombre = c.nuevo || c.tramo;
+          c.tramo = s.nuevo || s.tramo; delete c.nuevo;
+          if (nombre != c.tramo) c.nuevo = nombre;
         });
         escribir('pendientes', P);
-        // Los tramos con pendiente conservan la versión local (los guardados antes de existir «mena» no la traen).
-        escribir('filas', res.filas.map(function (r) { var p = P[r[0]]; return p ? [r[0]].concat(p.v, [p.mena != null ? p.mena : r[8], p.duda]) : r; }));
+        escribir('filas', P.reduce(aplicar, res.filas));
         escribir('ultima', Date.now());
         return res;
-      });
+      })
+      .finally(function () { enVuelo = []; });
   }
   // --- fin cola ---
 
   var D = [], $ = function (id) { return document.getElementById(id); };
   var vets = document.querySelectorAll('.vets input'), mena = document.querySelectorAll('.mena input'), enCurso = false, otraVez = false;
 
-  function etiqueta(r) { return r[0] + (r[1] ? ' ✓' : '') + (leer('pendientes', {})[r[0]] ? ' · por subir' : ''); }
+  function etiqueta(r) { return r[0] + (r[1] ? ' ✓' : '') + (linaje(cola(), r[0]).length ? ' · por subir' : ''); }
 
   // Lista + campo manual (#litO, #altO): fuera de la lista y no vacío va a «Otra…».
   function otra(id) { $(id + 'O').hidden = $(id).value != '*'; }
@@ -158,6 +253,7 @@
     var i = $('t').selectedIndex;
     // Tramo vacío: se propone lo del tramo anterior (suele repetirse); se edita antes de guardar.
     var r = D[i][1] || !i ? D[i] : D[i - 1];
+    $('nombre').value = D[i][0];
     poner('lit', r[1]); poner('alt', r[2]); $('obs').value = r[7];
     $('duda').value = D[i][9] || ''; // la duda es propia del tramo: no se copia del anterior
     vets.forEach(function (c, k) { c.checked = r[3 + k] == '✓'; });
@@ -172,19 +268,19 @@
     D = leer('filas', []);
     $('t').innerHTML = '';
     D.forEach(function (r) { $('t').appendChild(new Option(etiqueta(r))); });
-    if (!D.length) return estado();
+    if (!D.length) { $('b').disabled = true; return estado(); }
     var i = D.findIndex(function (r) { return r[0] == sel; });
     if (i < 0) { i = D.findIndex(function (r) { return !r[1]; }); if (i < 0) i = D.length - 1; }
     $('t').selectedIndex = i;
-    if (!habia) cargar();
+    if (!habia || D[i][0] !== sel) cargar(); // si el tramo que se miraba ya no está, el formulario pasa al nuevo elegido
     $('b').disabled = false; $('b').textContent = 'Guardar y siguiente';
     estado();
   }
 
   function estado() {
-    var n = Object.keys(leer('pendientes', {})).length, u = leer('ultima', 0);
+    var n = cola().length, u = leer('ultima', 0);
     $('est').textContent = (!navigator.onLine ? 'Sin conexión' : enCurso ? 'Sincronizando…' :
-      n ? n + (n == 1 ? ' tramo por subir' : ' tramos por subir') : u ? 'Todo subido' : 'Nunca sincronizado') +
+      n ? n + (n == 1 ? ' cambio por subir' : ' cambios por subir') : u ? 'Todo subido' : 'Nunca sincronizado') +
       (u ? ' · última ' + new Date(u).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '');
     $('cajaClave').hidden = !!localStorage.getItem('clave');
   }
@@ -212,10 +308,33 @@
     v.push($('obs').value.trim());
     var duda = $('duda').value.trim();
     if (!v[0]) return alert('Falta la litología');
+    // Sin cambio real (solo espacios) se deja el nombre tal cual, para no renombrar.
+    var nombre = $('nombre').value.trim(), malo = nombreInvalido(nombre, D, i);
+    if (nombre == D[i][0].trim()) nombre = D[i][0];
+    if (malo) return alert(malo);
     var mn = armarMena([].map.call(mena, function (c) { return c.checked; }), $('otro').value.trim());
-    try { guardarLocal(D[i][0], v, duda, mn); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
+    try { guardarLocal(D[i][0], v, duda, mn, nombre); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
+    D = leer('filas', []); // para que mostrar() reconozca el tramo elegido aunque se haya renombrado
     $('t').selectedIndex = Math.min(i + 1, D.length - 1);
     mostrar(); cargar(); // mostrar() conserva el tramo elegido
+    sync();
+  }
+
+  function agregar() {
+    var i = $('t').selectedIndex, nombre = prompt('Desde-hasta del tramo nuevo (va después de ' + (D[i] ? D[i][0] : 'el último') + ')');
+    if (nombre == null) return;
+    var malo = nombreInvalido(nombre, D, -1);
+    if (malo) return alert(malo);
+    try { crearLocal(nombre.trim(), D[i] && D[i][0]); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
+    mostrar(); $('t').selectedIndex = i + 1; cargar();
+    sync();
+  }
+
+  function eliminar() {
+    var i = $('t').selectedIndex;
+    if (!D[i] || !confirm('¿Eliminar el tramo ' + D[i][0] + '?\n\nSe borrará de la planilla con todos sus datos.')) return;
+    try { eliminarLocal(D[i][0]); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
+    mostrar(); $('t').selectedIndex = Math.min(i, D.length - 1); if (D.length) cargar();
     sync();
   }
 
