@@ -48,11 +48,23 @@
   .estado #err { color: var(--err); font-weight: 600; }
   button.chico { width: auto; min-height: 44px; margin: 0 0 0 auto; padding: 8px 14px; font-size: 14px; flex: none;
     color: var(--acc); background: var(--accs); box-shadow: none; }
-  /* Agregar / eliminar: chicos y lejos del botón principal; eliminar solo con contorno rojo para no confundirlo. */
-  .tramos { display: flex; gap: 10px; margin-top: 12px; }
+  /* Rótulo del modo: «Tramo nuevo» claro, «Editando …» oscuro, para no confundirlos. */
+  .modo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+  #modo { padding: 6px 12px; border-radius: 100px; font-size: 17px; font-weight: 800; color: var(--acc); background: var(--accs); }
+  #modo.edit { color: #fff; background: var(--ink); }
+  .dh { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .nota { margin: 8px 0 0; font-size: 14px; color: var(--ink2); }
+  /* Eliminar: chico, lejos del botón principal y solo con contorno rojo para no confundirlo. */
+  .tramos { display: flex; margin: 28px 0 10px; }
+  .tramos[hidden] { display: none; }
   .tramos button.chico { flex: 1; margin: 0; }
   button.borrar { color: var(--err); background: transparent; border: 1.5px solid var(--err); }
   button.borrar:active { background: transparent; }
+  .hechos { margin-top: 18px; padding-top: 0; }
+  .hechos summary { padding: 16px 0 4px; font-size: 16px; font-weight: 700; cursor: pointer; }
+  button.fila { min-height: 50px; margin-top: 6px; text-align: left; font-weight: 600; color: var(--ink); background: var(--soft);
+    border: 1.5px solid var(--borde); border-radius: 13px; box-shadow: none; }
+  button.fila:active, button.fila[aria-current] { background: var(--accs); border-color: var(--acc); }
 </style>
 </head>
 <body>
@@ -63,9 +75,12 @@
 <button onclick="ponerClave()">Guardar clave</button>
 </div>
 <div class="card">
-<label>Tramo <select id="t" onchange="cargar()"></select></label>
-<label>Desde-hasta <input type="text" id="nombre" maxlength="100" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-<div class="tramos"><button class="chico" onclick="agregar()">Agregar tramo</button><button class="chico borrar" onclick="eliminar()">Eliminar tramo</button></div>
+<div class="modo"><span id="modo">Tramo nuevo</span><button class="chico" id="volver" onclick="nuevo(); scrollTo(0, 0)" hidden>Volver a tramo nuevo</button></div>
+<div class="dh">
+  <label>Desde <input type="text" id="desde" inputmode="decimal" autocomplete="off"></label>
+  <label>Hasta <input type="text" id="hasta" inputmode="decimal" autocomplete="off"></label>
+</div>
+<p class="nota" id="nota" hidden></p>
 </div>
 <div class="card">
 <!-- «Otra…» (value="*") muestra el campo manual de debajo. -->
@@ -92,6 +107,8 @@
 <label>Dudas <textarea id="duda" rows="2"></textarea></label>
 </div>
 <button id="b" onclick="guardar()" disabled>Sin datos: sincroniza con señal</button>
+<div class="tramos" id="borrar" hidden><button class="chico borrar" onclick="eliminar()">Eliminar tramo</button></div>
+<details class="card hechos"><summary id="nhechos">Tramos hechos</summary><div id="lista"></div></details>
 <script>
   // URL del API (Apps Script desplegado como app web).
   var API = 'https://script.google.com/macros/s/AKfycby_4K94YNqNpPgtApDBuLQeQXLNKY8oZZVqz0dxDO0i4DUGr--JEHVQi_dT15pE_zb-/exec';
@@ -155,6 +172,28 @@
     if (nombre.length > 100) return 'Desde-hasta muy largo (máximo 100)';
     if (filas.some(function (r, k) { return k != i && String(r[0]).trim() == nombre; })) return 'Ya existe el tramo ' + nombre;
     return '';
+  }
+
+  // Desde / Hasta: coma o punto; se guarda con punto y tal como se escribió («661,90» → «661.90»). '' si no es un número.
+  function numero(s) { s = String(s).trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(s) ? s : ''; }
+  function nombreTramo(desde, hasta) { return numero(desde) + '-' + numero(hasta); }
+  function tramoInvalido(desde, hasta, filas, i) {
+    var d = numero(desde), h = numero(hasta);
+    if (!d) return String(desde).trim() ? 'Desde no es un número' : 'Falta el Desde';
+    if (!h) return String(hasta).trim() ? 'Hasta no es un número' : 'Falta el Hasta';
+    if (+h <= +d) return 'Hasta debe ser mayor que Desde';
+    return nombreInvalido(d + '-' + h, filas, i);
+  }
+  // «660-661.90» → ['660', '661.90']; null si el nombre no tiene esa forma exacta (nombre antiguo: se conserva tal cual).
+  function partirNombre(n) { var m = String(n).match(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/); return m && [m[1], m[2]]; }
+  // Última fila con nombre (las del final sin tramo no cuentan, igual que en aplicar()).
+  function ultimo(F) { for (var j = F.length - 1; j >= 0 && !String(F[j][0]).trim(); j--); return F[j]; }
+
+  // Tramo nuevo: no existe hasta guardarlo; entonces se crea después del último y se llena (crear + editar).
+  function crearTramo(nombre, v, duda, mena) {
+    var u = ultimo(leer('filas', []));
+    crearLocal(nombre, u && u[0]);
+    guardarLocal(nombre, v, duda, mena);
   }
 
   // Guarda en el teléfono los datos de la fila que hoy se llama «tramo»; «nombre» = nombre nuevo (si no viene, no cambia).
@@ -237,8 +276,9 @@
 
   var D = [], $ = function (id) { return document.getElementById(id); };
   var vets = document.querySelectorAll('.vets input'), mena = document.querySelectorAll('.mena input'), enCurso = false, otraVez = false;
-
-  function etiqueta(r) { return r[0] + (r[1] ? ' ✓' : '') + (linaje(cola(), r[0]).length ? ' · por subir' : ''); }
+  // editando: nombre del tramo hecho abierto, o null en «Tramo nuevo». tocado: el usuario escribió algo desde la última carga.
+  var editando = null, tocado = false;
+  addEventListener('input', function (e) { if (e.target.id != 'clave') tocado = true; });
 
   // Lista + campo manual (#litO, #altO): fuera de la lista y no vacío va a «Otra…».
   function otra(id) { $(id + 'O').hidden = $(id).value != '*'; }
@@ -249,31 +289,46 @@
   }
   function valor(id) { return ($(id).value == '*' ? $(id + 'O').value : $(id).value).trim(); }
 
-  function cargar() {
-    var i = $('t').selectedIndex;
-    // Tramo vacío: se propone lo del tramo anterior (suele repetirse); se edita antes de guardar.
-    var r = D[i][1] || !i ? D[i] : D[i - 1];
-    $('nombre').value = D[i][0];
-    poner('lit', r[1]); poner('alt', r[2]); $('obs').value = r[7];
-    $('duda').value = D[i][9] || ''; // la duda es propia del tramo: no se copia del anterior
+  // Llena el formulario con los datos de la fila r, desde/hasta dh y la duda.
+  function cargar(r, dh, duda) {
+    $('desde').value = dh[0] || ''; $('hasta').value = dh[1] || '';
+    poner('lit', r[1]); poner('alt', r[2]); $('obs').value = r[7] || '';
+    $('duda').value = duda || '';
     vets.forEach(function (c, k) { c.checked = r[3 + k] == '✓'; });
     var m = leerMena(r[8]);
     mena.forEach(function (c, k) { c.checked = m.marcas[k]; });
     $('otro').value = m.otro; $('otro').hidden = !m.marcas[4];
+    tocado = false; pintar();
   }
 
-  // Redibuja la lista desde la copia local sin tocar lo que se está escribiendo en el formulario.
+  // Tramo nuevo: Desde = Hasta del último; se proponen sus datos (suelen repetirse), sin la duda, que es propia de cada tramo.
+  function nuevo() { editando = null; var u = ultimo(D) || []; cargar(u, [(partirNombre(u[0]) || [])[1]], ''); }
+  function editar(i) { editando = D[i][0]; cargar(D[i], partirNombre(editando) || [], D[i][9]); document.querySelector('details').open = false; scrollTo(0, 0); }
+
+  // Rótulo del modo y lista de tramos hechos (del más reciente al más antiguo).
+  function pintar() {
+    var ed = editando != null, viejo = ed && !partirNombre(editando), P = cola();
+    $('modo').textContent = ed ? 'Editando ' + editando : 'Tramo nuevo'; $('modo').className = ed ? 'edit' : '';
+    $('volver').hidden = $('borrar').hidden = !ed;
+    $('nota').hidden = !viejo;
+    $('nota').textContent = viejo ? 'El nombre «' + editando + '» no tiene la forma desde-hasta: deja Desde y Hasta vacíos para conservarlo.' : '';
+    $('nhechos').textContent = 'Tramos hechos (' + D.length + ')';
+    $('lista').innerHTML = '';
+    D.map(function (r, i) {
+      var b = document.createElement('button');
+      b.className = 'fila'; b.onclick = function () { editar(i); };
+      b.textContent = r[0] + (r[1] ? ' ✓' : '') + (linaje(P, r[0]).length ? ' · por subir' : '');
+      if (r[0] == editando) b.setAttribute('aria-current', 'true');
+      return b;
+    }).reverse().forEach(function (b) { $('lista').appendChild(b); });
+  }
+
+  // Redibuja desde la copia local sin tocar lo que se está escribiendo ni el modo; «Tramo nuevo» sin tocar se vuelve a proponer.
   function mostrar() {
-    var habia = D.length, sel = habia && D[$('t').selectedIndex][0];
     D = leer('filas', []);
-    $('t').innerHTML = '';
-    D.forEach(function (r) { $('t').appendChild(new Option(etiqueta(r))); });
-    if (!D.length) { $('b').disabled = true; return estado(); }
-    var i = D.findIndex(function (r) { return r[0] == sel; });
-    if (i < 0) { i = D.findIndex(function (r) { return !r[1]; }); if (i < 0) i = D.length - 1; }
-    $('t').selectedIndex = i;
-    if (!habia || D[i][0] !== sel) cargar(); // si el tramo que se miraba ya no está, el formulario pasa al nuevo elegido
-    $('b').disabled = false; $('b').textContent = 'Guardar y siguiente';
+    var hay = D.length || leer('ultima', 0); // planilla sin tramos pero ya sincronizada: se puede crear el primero
+    $('b').disabled = !hay; $('b').textContent = hay ? 'Guardar y siguiente' : 'Sin datos: sincroniza con señal';
+    if (editando == null && !tocado) nuevo(); else pintar();
     estado();
   }
 
@@ -302,39 +357,31 @@
   }
 
   function guardar() {
-    var i = $('t').selectedIndex;
+    var i = editando == null ? -1 : D.findIndex(function (r) { return r[0] == editando; });
+    if (editando != null && i < 0) { // lo eliminaron o renombraron en la planilla mientras se editaba: no se pierde lo escrito
+      alert('El tramo ' + editando + ' ya no está en la planilla. Lo escrito queda como tramo nuevo: revisa Desde y Hasta y guarda.');
+      editando = null; tocado = true; return pintar();
+    }
     var v = [valor('lit'), valor('alt')];
     vets.forEach(function (c) { v.push(c.checked ? '✓' : '✗'); });
     v.push($('obs').value.trim());
-    var duda = $('duda').value.trim();
+    var duda = $('duda').value.trim(), desde = $('desde').value, hasta = $('hasta').value, nombre;
     if (!v[0]) return alert('Falta la litología');
-    // Sin cambio real (solo espacios) se deja el nombre tal cual, para no renombrar.
-    var nombre = $('nombre').value.trim(), malo = nombreInvalido(nombre, D, i);
-    if (nombre == D[i][0].trim()) nombre = D[i][0];
-    if (malo) return alert(malo);
+    // Nombre antiguo sin forma desde-hasta y campos vacíos: se conserva tal cual.
+    if (i >= 0 && !partirNombre(editando) && !desde.trim() && !hasta.trim()) nombre = editando;
+    else { var malo = tramoInvalido(desde, hasta, D, i); if (malo) return alert(malo); nombre = nombreTramo(desde, hasta); }
     var mn = armarMena([].map.call(mena, function (c) { return c.checked; }), $('otro').value.trim());
-    try { guardarLocal(D[i][0], v, duda, mn, nombre); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
-    D = leer('filas', []); // para que mostrar() reconozca el tramo elegido aunque se haya renombrado
-    $('t').selectedIndex = Math.min(i + 1, D.length - 1);
-    mostrar(); cargar(); // mostrar() conserva el tramo elegido
-    sync();
-  }
-
-  function agregar() {
-    var i = $('t').selectedIndex, nombre = prompt('Desde-hasta del tramo nuevo (va después de ' + (D[i] ? D[i][0] : 'el último') + ')');
-    if (nombre == null) return;
-    var malo = nombreInvalido(nombre, D, -1);
-    if (malo) return alert(malo);
-    try { crearLocal(nombre.trim(), D[i] && D[i][0]); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
-    mostrar(); $('t').selectedIndex = i + 1; cargar();
+    try { if (i < 0) crearTramo(nombre, v, duda, mn); else guardarLocal(editando, v, duda, mn, nombre); }
+    catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
+    D = leer('filas', []);
+    if (i >= 0 && i + 1 < D.length) editar(i + 1); else nuevo(); // el renombrado no cambia la posición
     sync();
   }
 
   function eliminar() {
-    var i = $('t').selectedIndex;
-    if (!D[i] || !confirm('¿Eliminar el tramo ' + D[i][0] + '?\n\nSe borrará de la planilla con todos sus datos.')) return;
-    try { eliminarLocal(D[i][0]); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
-    mostrar(); $('t').selectedIndex = Math.min(i, D.length - 1); if (D.length) cargar();
+    if (editando == null || !confirm('¿Eliminar el tramo ' + editando + '?\n\nSe borrará de la planilla con todos sus datos.')) return;
+    try { eliminarLocal(editando); } catch (e) { return alert('No se guardó en el teléfono: ' + e.message); }
+    D = leer('filas', []); nuevo();
     sync();
   }
 
