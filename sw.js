@@ -1,6 +1,6 @@
 // Service worker: guarda la app en el teléfono para abrirla sin señal.
 // Para publicar cambios de index.html, subir la versión: el SW nuevo reemplaza la caché vieja.
-var CACHE = 'mapeo-v2';
+var CACHE = 'mapeo-v3';
 var SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icono.svg', 'icono-192.png', 'icono-512.png'];
 
 self.addEventListener('install', function (e) {

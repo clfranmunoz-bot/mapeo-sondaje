@@ -61,8 +61,13 @@
 <label>Tramo <select id="t" onchange="cargar()"></select></label>
 </div>
 <div class="card">
-<label>Litología <input type="text" id="lit" list="lits" autocapitalize="characters"></label><datalist id="lits"></datalist>
-<label>Alteración <input type="text" id="alt" list="alts" autocapitalize="characters"></label><datalist id="alts"></datalist>
+<!-- «Otra…» (value="*") muestra el campo manual de debajo. -->
+<label>Litología <select id="lit" onchange="otra('lit')"><option value="">—</option><option>DIQ</option><option>BH</option><option>BMH</option>
+  <option>BM</option><option>AND</option><option>PQF</option><option>DIR</option><option value="*">Otra…</option></select></label>
+<input type="text" id="litO" aria-label="Otra litología" autocapitalize="characters" hidden>
+<label>Alteración <select id="alt" onchange="otra('alt')"><option value="">—</option><option>KBT/QS</option><option>KBT/CS</option>
+  <option>KBT/SILL</option><option value="*">Otra…</option></select></label>
+<input type="text" id="altO" aria-label="Otra alteración" autocapitalize="characters" hidden>
 <div class="vets">
   <label>B <input type="checkbox"></label><label>A <input type="checkbox"></label>
   <label>D <input type="checkbox"></label><label>T4 <input type="checkbox"></label>
@@ -139,19 +144,20 @@
 
   function etiqueta(r) { return r[0] + (r[1] ? ' ✓' : '') + (leer('pendientes', {})[r[0]] ? ' · por subir' : ''); }
 
-  function opciones(id, col) {
-    var vistos = {};
-    $(id).innerHTML = '';
-    D.forEach(function (r) {
-      if (r[col] && !vistos[r[col]]) { vistos[r[col]] = 1; $(id).appendChild(new Option(r[col])); }
-    });
+  // Lista + campo manual (#litO, #altO): fuera de la lista y no vacío va a «Otra…».
+  function otra(id) { $(id + 'O').hidden = $(id).value != '*'; }
+  function poner(id, v) {
+    var s = $(id); s.value = v || '';
+    if (s.value != (v || '')) s.value = '*';
+    $(id + 'O').value = s.value == '*' ? v : ''; otra(id);
   }
+  function valor(id) { return ($(id).value == '*' ? $(id + 'O').value : $(id).value).trim(); }
 
   function cargar() {
     var i = $('t').selectedIndex;
     // Tramo vacío: se propone lo del tramo anterior (suele repetirse); se edita antes de guardar.
     var r = D[i][1] || !i ? D[i] : D[i - 1];
-    $('lit').value = r[1]; $('alt').value = r[2]; $('obs').value = r[7];
+    poner('lit', r[1]); poner('alt', r[2]); $('obs').value = r[7];
     $('duda').value = D[i][9] || ''; // la duda es propia del tramo: no se copia del anterior
     vets.forEach(function (c, k) { c.checked = r[3 + k] == '✓'; });
     var m = leerMena(r[8]);
@@ -165,7 +171,6 @@
     D = leer('filas', []);
     $('t').innerHTML = '';
     D.forEach(function (r) { $('t').appendChild(new Option(etiqueta(r))); });
-    opciones('lits', 1); opciones('alts', 2);
     if (!D.length) return estado();
     var i = D.findIndex(function (r) { return r[0] == sel; });
     if (i < 0) { i = D.findIndex(function (r) { return !r[1]; }); if (i < 0) i = D.length - 1; }
@@ -201,7 +206,7 @@
 
   function guardar() {
     var i = $('t').selectedIndex;
-    var v = [$('lit').value.trim(), $('alt').value.trim()];
+    var v = [valor('lit'), valor('alt')];
     vets.forEach(function (c) { v.push(c.checked ? '✓' : '✗'); });
     v.push($('obs').value.trim());
     var duda = $('duda').value.trim();
